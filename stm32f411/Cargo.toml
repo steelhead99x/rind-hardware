@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
+[package]
+name = "rind-bench-stm32f411"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR ISC OR MIT-0"
+publish = false
+description = "ELRS-auth rind costs as bare-metal STM32F411 firmware (Emax Tinyhawk), USB CDC, DFU later"
+
+[[bin]]
+name = "rind-bench-stm32f411"
+test = false
+bench = false
+
+[profile.release]
+opt-level = 3
+# Fat LTO and one codegen unit, as on the nRF52840 images, so the
+# feature-gated sizes below are comparable with each other.
+lto = "fat"
+codegen-units = 1
+debug = true
+panic = "abort"
+
+[profile.dev]
+opt-level = "s"
+debug = true
+panic = "abort"
+
+[dependencies]
+cortex-m = { version = "0.7.7", features = ["inline-asm", "critical-section-single-core"] }
+cortex-m-rt = "0.7.5"
+embedded-alloc = "0.7"
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-interrupt"] }
+embassy-stm32 = { version = "0.6", features = ["stm32f411ce"] }
+embassy-usb = { version = "0.6", default-features = false }
+embassy-sync = "0.8"
+embassy-futures = "0.1"
+static_cell = "2"
+criterion = { package = "rind-bench-criterion-esp", path = "../criterion-esp", default-features = false }
+# steelhead99x/rind main. build.rs selects the portable backend on
+# thumbv7em-none-eabihf (steelhead99x/rind#154, quest in #313).
+rind = { git = "https://github.com/steelhead99x/rind", rev = "d7f03362879a1d263a788dc061a7bc4f9e554e3b", default-features = false, optional = true }
+# Custom backend (see src/board.rs). No `sys_rng`: this target has no OS RNG.
+getrandom = { version = "0.4", default-features = false }
+
+[features]
+default = ["elrs"]
+# Every primitive enables rind. The harness build (--no-default-features)
+# leaves it out, so its flash is the USB image with no cryptography.
+_crypto = ["dep:rind"]
+hmac = ["_crypto"]
+chacha20poly1305 = ["_crypto"]
+aes_gcm = ["_crypto"]
+x25519 = ["_crypto"]
+hkdf = ["_crypto"]
+elrs = ["hmac", "chacha20poly1305", "aes_gcm", "x25519", "hkdf"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(getrandom_backend, values("custom"))'] }

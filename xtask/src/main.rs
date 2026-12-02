@@ -362,6 +362,7 @@ fn check(clean: bool) -> Result<(), String> {
         "demo/oled-ui/examples",
         "nrf52840/src",
         "rp2040/src",
+        "stm32f411/src",
         "xtask/src",
     ] {
         files.extend(rust_files(&r.join(d)));
@@ -371,6 +372,7 @@ fn check(clean: bool) -> Result<(), String> {
             "demo/firmware/oled.rs",
             "nrf52840/build.rs",
             "rp2040/build.rs",
+            "stm32f411/build.rs",
             "esp32/build.rs",
             "repro/xtensa-overalign/src/lib.rs",
         ]

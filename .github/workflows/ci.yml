@@ -32,3 +32,25 @@ jobs:
         run: cargo fmt --all --manifest-path xtask/Cargo.toml -- --check
       - name: build xtask
         run: cargo build --manifest-path xtask/Cargo.toml --release
+
+  stm32f411:
+    name: stm32f411 release build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: thumbv7em-none-eabihf
+          components: llvm-tools
+      - name: flip-link
+        run: cargo install flip-link --locked --version 0.1.10
+      - name: build
+        working-directory: stm32f411
+        run: cargo build --release --locked --target thumbv7em-none-eabihf
+      - name: size
+        run: |
+          size="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-size"
+          "$size" -A -d stm32f411/target/thumbv7em-none-eabihf/release/rind-bench-stm32f411

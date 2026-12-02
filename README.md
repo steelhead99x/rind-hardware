@@ -11,6 +11,7 @@ microcontrollers. Each benchmark prints one JSON line in the IDs and shape rind'
 | ESP32-S3 (Seeed XIAO ESP32S3) | Xtensa LX7, 240 MHz | `xtensa-esp32s3-espidf` | runs; this README |
 | nRF52840 (Seeed T1000-E) | Cortex-M4F, 64 MHz | `thumbv7em-none-eabihf` | runs; [nrf52840/README.md](nrf52840/README.md) |
 | RP2040 (Raspberry Pi Pico) | Cortex-M0+, 125 MHz | `thumbv6m-none-eabi` | builds; known-answer checks passed on a Pico (2026-11-12); published timing results are not yet in rind-results; [rp2040/README.md](rp2040/README.md) |
+| STM32F411 (Emax Tinyhawk) | Cortex-M4F, 100 MHz | `thumbv7em-none-eabihf` | builds; ELRS-auth costs only, not the twelve bench files; cycles need the board; [stm32f411/README.md](stm32f411/README.md) |
 
 This repository was called `rind-bench`. It is not rind's `rind-bench` crate; it compiles that
 crate's bench files from the `rind` submodule.
@@ -27,6 +28,7 @@ repo holds only the firmware and the upstream-ready port.
 | `patches/` | `git format-patch` series that `apply-patches` commits onto the submodule. Base patches `0001`–`0005` are required. Optional sets live in `patches/<name>/`, numbered from `0001` in that directory, and are applied with `--set <name>`. Ring vendor patches are unnumbered | **the upstream PR** |
 | `nrf52840/` | The nRF52840 (T1000-E) firmware, `thumbv7em-none-eabihf` | [nrf52840/README.md](nrf52840/README.md) |
 | `rp2040/` | The RP2040 (Pico) firmware, `thumbv6m-none-eabi`; builds; known-answer checks passed on a Pico | [rp2040/README.md](rp2040/README.md) |
+| `stm32f411/` | STM32F411 firmware for the ELRS-auth operations (HMAC-SHA256 truncated to 4 bytes over 14 bytes, ChaCha20-Poly1305, AES-128-GCM, X25519, HKDF-SHA256). Uses [steelhead99x/rind](https://github.com/steelhead99x/rind) `d7f03362`, not the `rind/` submodule. Not flashed from here | [stm32f411/README.md](stm32f411/README.md) |
 | `xtask/` | The tooling, `cargo xtask <command>` from the root: `apply-patches` (commits the series on the submodule branch `hardware/applied`; idempotent; `--set` / `--reverse`), `vendor-ring`, `build-images` and `provenance` (both refuse a dirty rind tree), `check`, `uf2`, `pbm2png`, `pbm2text`, `oled-media`, `repro-overalign` | no |
 | `criterion-esp/` | A criterion API shim, renamed to `criterion`: the bench files' `criterion::*` calls time with the core's cycle counter and print JSON | maybe, as a dev tool |
 | `esp32/` | The ESP-IDF firmware: compiles the bench files with `#[path]`, runs known-answer checks, the hardware AES/SHA baseline | maybe, under `rind-bench/esp32` |
@@ -125,6 +127,8 @@ cargo xtask apply-patches && cargo xtask vendor-ring
 cargo xtask build-images esp           # esp32/images/<bench>.elf, ESP-IDF v5.5.1 is fetched on first build
 cargo xtask build-images nrf           # nrf52840/images/<bench>.{elf,bin,uf2}
 cargo xtask build-images rp2040        # rp2040/images/<bench>.{elf,bin,uf2}; no board needed to build
+# STM32F411 is a separate package (not one of the twelve images). From stm32f411/:
+# cargo build --release --target thumbv7em-none-eabihf
 cargo xtask build-images esp --out images-pad1031 --pad 1031 aes_gcm   # a relinked (layout-shifted) image
 cargo xtask provenance esp --rind-bench <commit> --note "esp build"
 cd esp32 && espflash flash --port <PORT> --flash-freq 80mhz images/aes_gcm.elf && espflash monitor   # RB: lines

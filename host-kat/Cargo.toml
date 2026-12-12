@@ -12,7 +12,7 @@ license = "Apache-2.0 OR ISC OR MIT-0"
 [workspace]
 
 [features]
-default = ["aes_gcm", "chacha20poly1305", "xchacha20poly1305", "cipher", "x25519", "p256", "ed25519", "sha2", "sha3", "hmac", "hkdf", "mlkem768"]
+default = ["aes_gcm", "chacha20poly1305", "xchacha20poly1305", "cipher", "x25519", "p256", "ed25519", "sha2", "sha3", "hmac", "hkdf", "mlkem"]
 aes_gcm = []
 chacha20poly1305 = []
 xchacha20poly1305 = []
@@ -24,7 +24,7 @@ sha2 = []
 sha3 = []
 hmac = []
 hkdf = []
-mlkem768 = []
+mlkem = []
 
 [dependencies]
 # vectors.rs calls `criterion::emit` and `criterion::exclude`.

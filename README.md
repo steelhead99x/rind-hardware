@@ -23,26 +23,32 @@ repo holds only the firmware and the upstream-ready port.
 
 | Path | What it is | Upstream? |
 |---|---|---|
-| `rind/` | Submodule: upstream [`kixel-ai/rind`](https://github.com/kixel-ai/rind) (`moq-dev/rind` redirects), pinned at `d6ca9a75` (OPRF, 2026-11-13) | upstream |
-| `patches/` | `git format-patch` series that `apply-patches` commits onto the submodule. Base patches `0001`–`0005` are required. Optional sets live in `patches/<name>/`, numbered from `0001` in that directory, and are applied with `--set <name>`. Ring vendor patches are unnumbered | **the upstream PR** |
+| `rind/` | Submodule: upstream [`kixel-ai/rind`](https://github.com/kixel-ai/rind) (`moq-dev/rind` redirects), pinned at `fd93b5c6` (2026-12-11; `rind-bench` on swole). The nRF52840 and RP2040 firmware still include the Criterion-era bench files and need the same port before they build at this pin | upstream |
+| `patches/` | `git format-patch` series that `apply-patches` commits onto the submodule. The base series at this pin is `0002` alone (`0001` is upstream now; `0004` is folded into `0002`). `0003` and `0005`, for the bare-metal boards, are kept against the old pin in `patches-d6ca9a75/` until they are rebased. Optional sets live in `patches/<name>/`, numbered from `0001` in that directory, and are applied with `--set <name>`. Ring vendor patches are unnumbered | **the upstream PR** |
 | `nrf52840/` | The nRF52840 (T1000-E) firmware, `thumbv7em-none-eabihf` | [nrf52840/README.md](nrf52840/README.md) |
 | `rp2040/` | The RP2040 (Pico) firmware, `thumbv6m-none-eabi`; builds; known-answer checks passed on a Pico | [rp2040/README.md](rp2040/README.md) |
 | `xtask/` | The tooling, `cargo xtask <command>` from the root: `apply-patches` (commits the series on the submodule branch `hardware/applied`; idempotent; `--set` / `--reverse`), `vendor-ring`, `build-images` and `provenance` (both refuse a dirty rind tree), `check`, `uf2`, `pbm2png`, `pbm2text`, `oled-media`, `repro-overalign` | no |
-| `criterion-esp/` | A criterion API shim, renamed to `criterion`: the bench files' `criterion::*` calls time with the core's cycle counter and print JSON | maybe, as a dev tool |
+| `criterion-esp/` | The sampler: times a routine with the core's cycle counter and prints `RB:` JSON lines; also a criterion API shim, for the hardware baseline and the bare-metal boards | maybe, as a dev tool |
+| `swole-esp/` | swole's `#[bench]` (its own `swole-macros`, at rind-bench's pin) and the `__private` API its expansion calls, renamed to `swole`, running each row on criterion-esp's sampler under `admin/bench-report`'s ID | maybe, as a dev tool |
+| `esp32-host-check/` | The ESP32-S3 image's bench files and shim built and run on the host, with the libraries Xtensa lacks left out as on Xtensa | no |
 | `esp32/` | The ESP-IDF firmware: compiles the bench files with `#[path]`, runs known-answer checks, the hardware AES/SHA baseline | maybe, under `rind-bench/esp32` |
 | `host-kat/` | The boards' known-answer checks (`esp32/src/vectors.rs`, by path, unchanged) on a Linux host, plus aws-lc-rs, graviola and OpenSSL against the same vectors and rind's outputs; run before timing a host (the Jetson Orin Nano in rind-results) | no |
 | `demo/` | The OLED demo screens (`oled-ui`) and their firmware glue, behind the `oled` feature | no |
 
-The bench files are not copied: `esp32/src/main.rs` includes
-`rind/rind-bench/benches/<file>.rs` by path, and their `mod criterion;` resolves to rind's own
-`benches/criterion/mod.rs`, whose `pub use criterion::*` picks up the shim.
+The bench files are not copied: `esp32/src/benches/mod.rs` includes
+`rind/rind-bench/benches/<file>.rs` by path. Their `use swole::bench` resolves to
+`swole-esp`, which registers each row from a constructor in `.ctors` on ESP-IDF
+(`.init_array` on the host; `inventory`, which swole uses, has none for ESP-IDF);
+the firmware stops before timing if a file registered no rows.
+Rows of libraries Xtensa cannot build (aws-lc-rs, verified-garbage, Graviola, OpenSSL) are left
+out by rind-bench's own cfgs, which the firmware never sets.
 
 ## What runs
 
 One firmware image per bench file (upstream builds one binary per bench file too; all of them in
 one image overflow Xtensa's 512 KB `call8` range): `aes_gcm`, `chacha20poly1305`,
 `xchacha20poly1305`, `cipher`, `x25519`, `p256`, `ed25519`, `sha2`, `sha3`, `hmac`, `hkdf`,
-`mlkem768`.
+`mlkem` (`mlkem768` before `fd93b5c6`, when its bench file timed ML-KEM-768 alone).
 
 All twelve images run to completion, three times each (`sha3` since 2026-11-12). The ChaCha
 images used to crash inside the known-answer checks; the cause was ring's 64-byte-aligned
@@ -82,20 +88,17 @@ failed a check; do not time that host until it is clean.
 
 What an upstream PR would contain, smallest first. None has been opened.
 
-1. `patches/0001-fix-portable-build-MD5-on-Xtensa-...patch`, `fix(portable): build MD5 on
-   Xtensa, whose inline assembly is unstable`. `low/generic/md5.rs`'s reassociation barrier is an
-   empty `asm!`, which needs `asm_experimental_arch` on Xtensa; take `black_box` there, as on wasm
-   and Miri. This is the one change to the library, and the only thing stopping rind itself from
-   building for `xtensa-esp32s3-espidf`.
-2. `patches/0002-feat-bench-leave-aws-lc-rs-rows-out-on-Xtensa.patch`, which gates every aws-lc-rs
-   row in the bench files on `not(target_arch = "xtensa")`, as graviola's rows are gated on the
-   arches it supports. An `aws!` macro gives the helpers `()` for aws-lc-rs's algorithm type there,
-   so every other row is unchanged.
-3. Not yet a patch: move `aws-lc-rs`/`aws-lc-sys` in `rind-bench/Cargo.toml` to
-   `[target.'cfg(not(target_arch = "xtensa"))'.dev-dependencies]`, as graviola's already are. The
-   firmware does not build the `rind-bench` crate, so it does not need this; `cargo bench` for the
-   target would.
-4. Optionally, `criterion-esp/` and `esp32/` as `rind-bench/esp32/`, with a `just bench-esp32`
+1. ~~`0001`, MD5 on Xtensa~~: upstream since `fd93b5c6` (`md5.rs` uses the shared `hide` barrier,
+   and `lib.rs` enables `asm_experimental_arch` on Xtensa), so rind itself builds for
+   `xtensa-esp32s3-espidf` unpatched.
+2. `patches/0002-feat-bench-leave-aws-lc-rs-and-verified-garbage-rows.patch`: rind-bench's build.rs
+   sets `cfg(aws_lc_rs)` and `cfg(verified_garbage)` where those libraries build, as it sets
+   `cfg(graviola)`, and their rows, setups, and helpers are gated on them. Host builds list exactly
+   the rows they did before (checked: 1235 rows in the 12 files, identical).
+3. Not yet a patch: move `aws-lc-rs`/`aws-lc-sys`/`verified-garbage` in `rind-bench/Cargo.toml` to
+   target-gated dev-dependencies, as graviola's already are. The firmware does not build the
+   `rind-bench` crate, so it does not need this; `cargo bench` for the target would.
+4. Optionally, `criterion-esp/`, `swole-esp/` and `esp32/` as `rind-bench/esp32/`, with a `just bench-esp32`
    recipe, and an `esp32s3` host for `admin/bench-report` (rind-results' `cargo xtask report`
    already writes its schema-1 JSON).
 5. A separate PR, now that the ESP32-S3 and nRF52840 have confirmed it is faster at every
@@ -163,6 +166,8 @@ this repo stays the upstream SHA.
 `esp32/env.sh` puts the ESP GCC and `.tools/export-esp.sh` on `PATH`. ring's C needs
 `CC_xtensa_esp32s3_espidf`/`AR_..._espidf` set to the chip's own `xtensa-esp32s3-elf-*` tools
 (`.cargo/config.toml` does this): the generic `xtensa-esp-elf-gcc` emits big-endian objects.
+`CFLAGS_xtensa_esp32s3_espidf=-mlongcalls` is set there and in `env.sh`, so ring's `p256.c`
+does not emit `call8` relocations the ESP32-S3 link cannot reach.
 
 ## Board and method
 

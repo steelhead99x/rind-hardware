@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
+# A host build: esp32/rust-toolchain.toml's "esp" is for the image.
+[toolchain]
+channel = "stable"

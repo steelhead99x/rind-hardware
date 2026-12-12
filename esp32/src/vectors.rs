@@ -51,6 +51,12 @@ fn report(failed: &mut Vec<(String, String)>, check: &str, prefixes: &[&str], li
     if !ok {
         for prefix in prefixes {
             criterion::exclude(prefix, lib);
+            // swole names a row by its function: p256.rs names RustCrypto's
+            // `p256_rustcrypto` beside its `p256` crate, so its ID segment is
+            // `p256-rustcrypto`, not the `rustcrypto` this check reports.
+            if lib == "rustcrypto" && prefix.starts_with("p256") {
+                criterion::exclude(prefix, "p256-rustcrypto");
+            }
             failed.push(((*prefix).to_string(), lib.to_string()));
         }
     }
@@ -515,9 +521,7 @@ pub fn check_all() -> Vec<(String, String)> {
             "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
         ));
         let ed = ["ed25519-"];
-        let got = rind::signature::Ed25519KeyPair::from_seed(&seed)
-            .unwrap()
-            .sign(b"");
+        let got = rind::ed25519::KeyPair::from_seed(&seed).unwrap().sign(b"");
         report(
             f,
             "ed25519/rfc8032-test1",
@@ -629,15 +633,15 @@ pub fn check_all() -> Vec<(String, String)> {
         }
     }
 
-    #[cfg(feature = "mlkem768")]
+    #[cfg(any(feature = "mlkem", feature = "mlkem768"))]
     {
         // ML-KEM-768: each library's own round trip; no cross-library check.
         let m = ["mlkem768-"];
         {
             use rind::kem::*;
-            let dk = DecapsulationKey::generate(&ML_KEM_768).unwrap();
+            let dk = DecapsulationKey::<MlKem768>::generate().unwrap();
             let (ct, ss) = dk.public_key().encapsulate().unwrap();
-            let ok = dk.decapsulate(ct.as_ref()).unwrap().as_ref() == ss.as_ref();
+            let ok = dk.decapsulate(&ct).as_ref() == ss.as_ref();
             report(f, "mlkem768/round-trip", &m, "rind", ok);
         }
         {

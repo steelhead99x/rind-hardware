@@ -21,3 +21,6 @@ ESP_IDF_TOOLS_INSTALL_DIR = "workspace"
 # is big-endian; ring's C must be built for the ESP32-S3's core.
 CC_xtensa_esp32s3_espidf = "xtensa-esp32s3-elf-gcc"
 AR_xtensa_esp32s3_espidf = "xtensa-esp32s3-elf-ar"
+# ring's p256.c emits call8. Without -mlongcalls those relocations are out of
+# range on xtensa-esp32s3-espidf and the link fails.
+CFLAGS_xtensa_esp32s3_espidf = "-mlongcalls"

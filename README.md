@@ -37,8 +37,9 @@ repo holds only the firmware and the upstream-ready port.
 
 The bench files are not copied: `esp32/src/benches/mod.rs` includes
 `rind/rind-bench/benches/<file>.rs` by path. Their `use swole::bench` resolves to
-`swole-esp`, which registers each row from an `.init_array` constructor (`inventory`, which
-swole uses, has none for ESP-IDF); the firmware stops before timing if a file registered no rows.
+`swole-esp`, which registers each row from a constructor in `.ctors` on ESP-IDF
+(`.init_array` on the host; `inventory`, which swole uses, has none for ESP-IDF);
+the firmware stops before timing if a file registered no rows.
 Rows of libraries Xtensa cannot build (aws-lc-rs, verified-garbage, Graviola, OpenSSL) are left
 out by rind-bench's own cfgs, which the firmware never sets.
 
@@ -165,6 +166,8 @@ this repo stays the upstream SHA.
 `esp32/env.sh` puts the ESP GCC and `.tools/export-esp.sh` on `PATH`. ring's C needs
 `CC_xtensa_esp32s3_espidf`/`AR_..._espidf` set to the chip's own `xtensa-esp32s3-elf-*` tools
 (`.cargo/config.toml` does this): the generic `xtensa-esp-elf-gcc` emits big-endian objects.
+`CFLAGS_xtensa_esp32s3_espidf=-mlongcalls` is set there and in `env.sh`, so ring's `p256.c`
+does not emit `call8` relocations the ESP32-S3 link cannot reach.
 
 ## Board and method
 

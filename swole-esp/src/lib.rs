@@ -21,9 +21,11 @@
 //!
 //! Registration: swole collects `#[bench]` functions with `inventory`, whose
 //! constructors ESP-IDF's target is not among. This crate's `inventory::submit!`
-//! places its own constructor in `.init_array`, which ESP-IDF's startup
-//! (`do_global_ctors`), glibc, and Rust's test harness all run, and links
-//! each benchmark into a list [`benches`] reads.
+//! places its own constructor in `.ctors` when `target_os = "espidf"` (ESP-IDF's
+//! linker script runs `.ctors`; an `.init_array` input leaves a gap between
+//! `.flash.appdesc` and `.flash.rodata`) and in `.init_array` on host targets,
+//! which glibc and Rust's test harness run, and links each benchmark into a
+//! list [`benches`] reads.
 //!
 //! [swole]: https://github.com/kixel-ai/swole
 
@@ -257,7 +259,8 @@ pub mod __private {
         }
     }
 
-    /// swole's `inventory`, reduced to `submit!` on an `.init_array` constructor.
+    /// swole's `inventory`, reduced to `submit!` on a constructor in `.ctors`
+    /// (ESP-IDF) or `.init_array` (host).
     pub mod inventory {
         pub use crate::__swole_esp_submit as submit;
     }
@@ -488,8 +491,8 @@ pub mod __private {
     }
 }
 
-/// `inventory::submit!` for one `Bench`: a static node, and a constructor in
-/// `.init_array` that links it in before `main`.
+/// `inventory::submit!` for one `Bench`: a static node, and a constructor
+/// (`.ctors` on ESP-IDF, `.init_array` on the host) that links it in before `main`.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __swole_esp_submit {
@@ -500,7 +503,8 @@ macro_rules! __swole_esp_submit {
                 next: ::core::sync::atomic::AtomicPtr::new(::core::ptr::null_mut()),
             };
             #[used]
-            #[unsafe(link_section = ".init_array")]
+            #[cfg_attr(target_os = "espidf", unsafe(link_section = ".ctors"))]
+            #[cfg_attr(not(target_os = "espidf"), unsafe(link_section = ".init_array"))]
             static CTOR: unsafe extern "C" fn() = {
                 unsafe extern "C" fn ctor() {
                     $crate::__private::register(&NODE);

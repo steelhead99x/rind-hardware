@@ -108,8 +108,8 @@ fn main() {
 }
 
 /// Checks, before any timing, that every bench file in this image registered
-/// rows. swole-esp links each `#[bench]` in from a constructor in
-/// `.init_array`, which ESP-IDF's startup runs; if it ever did not, every file
+/// rows. swole-esp links each `#[bench]` in from a constructor in `.ctors`,
+/// which ESP-IDF's startup runs; if it ever did not, every file
 /// would register none and the image would print no results, so it stops here.
 fn registered_rows() {
     let all = swole::benches();
@@ -120,9 +120,9 @@ fn registered_rows() {
         ));
         if rows == 0 {
             criterion::emit(&format!(
-                "{{\"type\":\"error\",\"message\":\"{name}: no #[bench] rows registered (were .init_array constructors run?)\"}}"
+                "{{\"type\":\"error\",\"message\":\"{name}: no #[bench] rows registered (were .ctors constructors run?)\"}}"
             ));
-            panic!("{name}: no #[bench] rows registered; .init_array constructors did not run");
+            panic!("{name}: no #[bench] rows registered; .ctors constructors did not run");
         }
     }
 }

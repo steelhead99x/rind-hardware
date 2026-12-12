@@ -3,8 +3,11 @@
 
 Two series live here, and they do not share a number sequence.
 
-**Base series.** `0001` through `0005` in this directory are `git format-patch`
-files against the pinned rind commit. `cargo xtask apply-patches` applies them
+**Base series.** The numbered patches in this directory are `git format-patch`
+files against the pinned rind commit. At `fd93b5c6` that is `0002` alone, which gates the
+aws-lc-rs and verified-garbage rows on cfgs rind-bench's build.rs sets; `0001` is upstream, and
+`0004` is part of `0002`. `0003` and `0005` are in `../patches-d6ca9a75/` until they are
+rebased. `cargo xtask apply-patches` applies them
 in order. A new required patch appends `0006` here only when it is part of
 that series. An optional patch does not.
 

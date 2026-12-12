@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
+[package]
+name = "rind-bench-swole-esp"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR ISC OR MIT-0"
+publish = false
+description = "The part of swole's API that rind-bench's benches call (#[bench], Iterations), run on criterion-esp's cycle-counter sampler and printed as its RB: JSON lines, for targets swole cannot run on"
+
+[dependencies]
+criterion = { package = "rind-bench-criterion-esp", path = "../criterion-esp" }
+# The attribute itself, at the revision rind-bench pins swole to: its expansion
+# calls ::swole::__private, which this crate provides under the name swole.
+swole-macros = { git = "https://github.com/kixel-ai/swole", rev = "80e06eb967c0a7833a9a289ebac687eb301f1b91" }

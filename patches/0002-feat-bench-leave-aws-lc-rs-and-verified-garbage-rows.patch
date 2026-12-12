@@ -1,0 +1,1331 @@
+From 694e45b972dbdd9a5b21abc0e3abafbb137148b4 Mon Sep 17 00:00:00 2001
+From: steelhead99x <steelhead99x@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 23:24:43 -0500
+Subject: [PATCH] feat(bench): leave aws-lc-rs and verified-garbage rows out
+ where they do not build
+
+aws-lc names no Xtensa CPU in include/openssl/target.h, so aws-lc-sys
+fails with "Unknown target CPU" for xtensa-esp32s3-espidf, and it needs an
+operating system, so it does not build for bare-metal targets either.
+verified-garbage is assembly for x86, x86-64, AArch64, ARMv7, PPC64LE, and
+RV64 alone, so it has no implementation on Xtensa at all.
+
+rind-hardware compiles these bench files unchanged as ESP32-S3 firmware,
+with a swole shim in place of the runner. So, as build.rs already does for
+Graviola, it now sets cfg(aws_lc_rs) wherever aws-lc builds (not Xtensa, not
+target_os = "none") and cfg(verified_garbage) on verified-garbage's
+little-endian architectures, and each of those libraries' rows, setups,
+and helpers is gated on its cfg. On every host the benchmarks run on today,
+both cfgs are set, so the rows rind-bench lists are unchanged (1235 rows
+across the 12 files the firmware builds, identical with and without this
+patch).
+
+This replaces rind-hardware's 0002 and 0004, which gated the Criterion
+bench files on target_arch, and its 0001, which upstream made unnecessary.
+---
+ rind-bench/benches/aes_gcm.rs           | 20 +++++++++++++
+ rind-bench/benches/chacha20poly1305.rs  | 11 +++++++
+ rind-bench/benches/cipher.rs            | 21 +++++++++++++
+ rind-bench/benches/ed25519.rs           | 12 ++++++++
+ rind-bench/benches/hkdf.rs              | 15 +++++++++-
+ rind-bench/benches/hmac.rs              |  5 ++++
+ rind-bench/benches/mlkem.rs             | 15 ++++++++++
+ rind-bench/benches/p256.rs              | 39 +++++++++++++++++++++++++
+ rind-bench/benches/sha2.rs              |  4 +++
+ rind-bench/benches/sha3.rs              |  3 ++
+ rind-bench/benches/x25519.rs            | 12 ++++++++
+ rind-bench/benches/xchacha20poly1305.rs |  5 ++++
+ rind-bench/build.rs                     | 21 +++++++++++++
+ 13 files changed, 182 insertions(+), 1 deletion(-)
+
+diff --git a/rind-bench/benches/aes_gcm.rs b/rind-bench/benches/aes_gcm.rs
+index 73755cf..dda714f 100644
+--- a/rind-bench/benches/aes_gcm.rs
++++ b/rind-bench/benches/aes_gcm.rs
+@@ -29,6 +29,7 @@ fn test_ring_aes_gcm(key: &ring::aead::LessSafeKey, nonce: &[u8; 12], aad: &[u8]
+         .unwrap();
+ }
+ 
++#[cfg(aws_lc_rs)]
+ fn test_aws_aes_gcm(
+     key: &aws_lc_rs::aead::LessSafeKey,
+     nonce: &[u8; 12],
+@@ -80,6 +81,7 @@ impl<K> Seal<K> {
+ 
+ /// verified-garbage's sealing key, after checking its ciphertext and tag
+ /// match rind's.
++#[cfg(verified_garbage)]
+ fn vg_seal(
+     key: &[u8],
+     ours: &'static rind::aead::Algorithm,
+@@ -105,6 +107,7 @@ fn vg_seal(
+ }
+ 
+ /// verified-garbage's opening key, after checking it opens what rind sealed.
++#[cfg(verified_garbage)]
+ fn vg_open(
+     key: &[u8],
+     ours: &'static rind::aead::Algorithm,
+@@ -119,6 +122,7 @@ fn vg_open(
+     open
+ }
+ 
++#[cfg(verified_garbage)]
+ fn verified_garbage_open(open: &mut Open<(verified_garbage::aead::aes_gcm::AesGcm, [u8; 16])>) {
+     let aad = open.aad;
+     let ((key, tag), _, pt) = open.parts();
+@@ -160,6 +164,7 @@ macro_rules! seal {
+ 
+             use super::*;
+ 
++            #[cfg(aws_lc_rs)]
+             #[bench]
+             fn key() {
+                 black_box(
+@@ -185,6 +190,7 @@ macro_rules! seal {
+ 
+             use super::*;
+ 
++            #[cfg(verified_garbage)]
+             #[bench]
+             fn key() {
+                 black_box(::verified_garbage::aead::aes_gcm::AesGcm::new(black_box(&KEY)).unwrap());
+@@ -201,11 +207,13 @@ macro_rules! seal {
+             test_ring_aes_gcm(&s.key, &NONCE, s.aad, &mut s.buf);
+         }
+ 
++        #[cfg(aws_lc_rs)]
+         fn aws_seal(row: Aead) -> Seal<::aws_lc_rs::aead::LessSafeKey> {
+             let key = ::aws_lc_rs::aead::UnboundKey::new(&::aws_lc_rs::aead::$alg, &KEY).unwrap();
+             Seal::new(::aws_lc_rs::aead::LessSafeKey::new(key), row)
+         }
+ 
++        #[cfg(aws_lc_rs)]
+         #[bench(args = ROWS, setup = aws_seal)]
+         fn aws_lc_rs(s: &mut Seal<::aws_lc_rs::aead::LessSafeKey>) {
+             test_aws_aes_gcm(&s.key, &NONCE, s.aad, &mut s.buf);
+@@ -232,10 +240,12 @@ macro_rules! seal {
+             test_rind_aes_gcm(&s.key, &NONCE, s.aad, &mut s.buf);
+         }
+ 
++        #[cfg(verified_garbage)]
+         fn verified_garbage_seal(row: Aead) -> Seal<::verified_garbage::aead::aes_gcm::AesGcm> {
+             vg_seal(&KEY, &::rind::aead::$alg, row)
+         }
+ 
++        #[cfg(verified_garbage)]
+         #[bench(args = ROWS, setup = verified_garbage_seal)]
+         fn verified_garbage(s: &mut Seal<::verified_garbage::aead::aes_gcm::AesGcm>) -> [u8; 16] {
+             s.key.encrypt_in_place(&NONCE, s.aad, &mut s.buf).unwrap()
+@@ -293,6 +303,7 @@ macro_rules! open {
+     ($len:literal, $alg:ident) => {
+         const KEY: [u8; $len] = [0; $len];
+ 
++        #[cfg(aws_lc_rs)]
+         fn aws_open(row: Aead) -> Open<(aws_lc_rs::aead::LessSafeKey, [u8; 16])> {
+             Open::new(row, &rind::aead::$alg, &KEY, |tag| {
+                 let key = aws_lc_rs::aead::UnboundKey::new(&aws_lc_rs::aead::$alg, &KEY).unwrap();
+@@ -300,6 +311,7 @@ macro_rules! open {
+             })
+         }
+ 
++        #[cfg(aws_lc_rs)]
+         #[bench(args = ROWS, setup = aws_open, before = restore)]
+         fn aws_lc_rs(open: &mut Open<(aws_lc_rs::aead::LessSafeKey, [u8; 16])>) {
+             let aad = open.aad;
+@@ -333,12 +345,14 @@ macro_rules! open {
+             .unwrap();
+         }
+ 
++        #[cfg(verified_garbage)]
+         fn verified_garbage_setup(
+             row: Aead,
+         ) -> Open<(verified_garbage::aead::aes_gcm::AesGcm, [u8; 16])> {
+             vg_open(&KEY, &rind::aead::$alg, row)
+         }
+ 
++        #[cfg(verified_garbage)]
+         #[bench(args = ROWS, setup = verified_garbage_setup, before = restore)]
+         fn verified_garbage(open: &mut Open<(verified_garbage::aead::aes_gcm::AesGcm, [u8; 16])>) {
+             verified_garbage_open(open);
+@@ -518,6 +532,7 @@ mod aes192_gcm {
+ 
+         use super::*;
+ 
++        #[cfg(aws_lc_rs)]
+         #[bench]
+         fn key() {
+             black_box(
+@@ -546,18 +561,21 @@ mod aes192_gcm {
+ 
+         use super::*;
+ 
++        #[cfg(verified_garbage)]
+         #[bench]
+         fn key() {
+             black_box(::verified_garbage::aead::aes_gcm::AesGcm::new(black_box(&KEY)).unwrap());
+         }
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_seal(row: Aead) -> Seal<::aws_lc_rs::aead::LessSafeKey> {
+         let key =
+             ::aws_lc_rs::aead::UnboundKey::new(&::aws_lc_rs::aead::AES_192_GCM, &KEY).unwrap();
+         Seal::new(::aws_lc_rs::aead::LessSafeKey::new(key), row)
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(args = ROWS, setup = aws_seal)]
+     fn aws_lc_rs(s: &mut Seal<::aws_lc_rs::aead::LessSafeKey>) {
+         test_aws_aes_gcm(&s.key, &NONCE, s.aad, &mut s.buf);
+@@ -574,10 +592,12 @@ mod aes192_gcm {
+         test_rind_aes_gcm(&s.key, &NONCE, s.aad, &mut s.buf);
+     }
+ 
++    #[cfg(verified_garbage)]
+     fn verified_garbage_seal(row: Aead) -> Seal<::verified_garbage::aead::aes_gcm::AesGcm> {
+         vg_seal(&KEY, &::rind::aead::AES_192_GCM, row)
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(args = ROWS, setup = verified_garbage_seal)]
+     fn verified_garbage(s: &mut Seal<::verified_garbage::aead::aes_gcm::AesGcm>) -> [u8; 16] {
+         s.key.encrypt_in_place(&NONCE, s.aad, &mut s.buf).unwrap()
+diff --git a/rind-bench/benches/chacha20poly1305.rs b/rind-bench/benches/chacha20poly1305.rs
+index 72590e9..d716b9b 100644
+--- a/rind-bench/benches/chacha20poly1305.rs
++++ b/rind-bench/benches/chacha20poly1305.rs
+@@ -16,6 +16,7 @@ fn test_ring_chacha(key: &ring::aead::LessSafeKey, nonce: &[u8; 12], aad: &[u8],
+         .unwrap();
+ }
+ 
++#[cfg(aws_lc_rs)]
+ fn test_aws_chacha(
+     key: &aws_lc_rs::aead::LessSafeKey,
+     nonce: &[u8; 12],
+@@ -78,12 +79,14 @@ mod chacha20poly1305 {
+         test_ring_chacha(&s.key, &NONCE, s.aad, &mut s.buf);
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_seal(row: Aead) -> Seal<aws_lc_rs::aead::LessSafeKey> {
+         let key =
+             aws_lc_rs::aead::UnboundKey::new(&aws_lc_rs::aead::CHACHA20_POLY1305, &KEY).unwrap();
+         Seal::new(aws_lc_rs::aead::LessSafeKey::new(key), row)
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(args = AEAD_ROWS, setup = aws_seal)]
+     fn aws_lc_rs(s: &mut Seal<aws_lc_rs::aead::LessSafeKey>) {
+         test_aws_chacha(&s.key, &NONCE, s.aad, &mut s.buf);
+@@ -111,10 +114,12 @@ mod chacha20poly1305 {
+         test_rind_chacha(&s.key, &NONCE, s.aad, &mut s.buf);
+     }
+ 
++    #[cfg(verified_garbage)]
+     type Vg = verified_garbage::aead::chacha20poly1305::ChaCha20Poly1305;
+ 
+     /// verified-garbage's key, after checking its ciphertext and tag match
+     /// rind's.
++    #[cfg(verified_garbage)]
+     fn vg_seal(row: Aead) -> Seal<Vg> {
+         let key = Vg::new(&KEY);
+         let mut expect = row.size.zeros();
+@@ -135,6 +140,7 @@ mod chacha20poly1305 {
+         Seal::new(key, row)
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(args = AEAD_ROWS, setup = vg_seal)]
+     fn verified_garbage(s: &mut Seal<Vg>) -> [u8; 16] {
+         s.key.encrypt_in_place(&NONCE, s.aad, &mut s.buf).unwrap()
+@@ -205,6 +211,7 @@ mod chacha20poly1305_open {
+         .unwrap();
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_open(row: Aead) -> Open<(aws_lc_rs::aead::LessSafeKey, [u8; 16])> {
+         Open::new(row, &rind::aead::CHACHA20_POLY1305, &KEY, |tag| {
+             let key = aws_lc_rs::aead::UnboundKey::new(&aws_lc_rs::aead::CHACHA20_POLY1305, &KEY)
+@@ -213,6 +220,7 @@ mod chacha20poly1305_open {
+         })
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(args = AEAD_ROWS, setup = aws_open, before = restore)]
+     fn aws_lc_rs(open: &mut Open<(aws_lc_rs::aead::LessSafeKey, [u8; 16])>) {
+         let aad = open.aad;
+@@ -273,9 +281,11 @@ mod chacha20poly1305_open {
+         .unwrap();
+     }
+ 
++    #[cfg(verified_garbage)]
+     type Vg = verified_garbage::aead::chacha20poly1305::ChaCha20Poly1305;
+ 
+     /// verified-garbage's key, after checking it opens what rind sealed.
++    #[cfg(verified_garbage)]
+     fn vg_open(row: Aead) -> Open<(Vg, [u8; 16])> {
+         let mut open = Open::new(row, &rind::aead::CHACHA20_POLY1305, &KEY, |tag| {
+             (Vg::new(&KEY), tag)
+@@ -287,6 +297,7 @@ mod chacha20poly1305_open {
+         open
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(args = AEAD_ROWS, setup = vg_open, before = restore)]
+     fn verified_garbage(open: &mut Open<(Vg, [u8; 16])>) {
+         let aad = open.aad;
+diff --git a/rind-bench/benches/cipher.rs b/rind-bench/benches/cipher.rs
+index 7fd0b22..8c748ad 100644
+--- a/rind-bench/benches/cipher.rs
++++ b/rind-bench/benches/cipher.rs
+@@ -14,6 +14,7 @@ fn rind_aes(key_len: usize) -> &'static rind::cipher::Algorithm {
+     }
+ }
+ 
++#[cfg(aws_lc_rs)]
+ fn aws_aes(key_len: usize) -> &'static aws_lc_rs::cipher::Algorithm {
+     use aws_lc_rs::cipher::{AES_128, AES_192, AES_256};
+     match key_len {
+@@ -35,6 +36,7 @@ macro_rules! ctr {
+     ($len:literal) => {
+         const KEY: [u8; $len] = [0; $len];
+ 
++        #[cfg(aws_lc_rs)]
+         fn aws_ctr(size: Size) -> Cipher<aws_lc_rs::cipher::EncryptingKey> {
+             use aws_lc_rs::cipher::{EncryptingKey, UnboundCipherKey};
+             let key = UnboundCipherKey::new(aws_aes($len), &KEY).unwrap();
+@@ -44,6 +46,7 @@ macro_rules! ctr {
+             }
+         }
+ 
++        #[cfg(aws_lc_rs)]
+         #[bench(args = SIZES, setup = aws_ctr)]
+         fn aws_lc_rs(
+             c: &mut Cipher<aws_lc_rs::cipher::EncryptingKey>,
+@@ -69,6 +72,7 @@ macro_rules! ctr {
+ 
+         /// The buffer, after checking verified-garbage's keystream matches
+         /// rind's.
++        #[cfg(verified_garbage)]
+         fn vg_ctr(size: Size) -> Buf {
+             use verified_garbage::cipher::aes::AesCtr;
+             let mut expect = size.zeros();
+@@ -86,6 +90,7 @@ macro_rules! ctr {
+ 
+         /// verified-garbage takes the IV only with the key, so each message
+         /// expands the key again.
++        #[cfg(verified_garbage)]
+         #[bench(args = SIZES, setup = vg_ctr)]
+         fn verified_garbage(buf: &mut [u8]) {
+             use verified_garbage::cipher::aes::AesCtr;
+@@ -147,6 +152,7 @@ impl<K> Cbc<K> {
+ /// verified-garbage's CBC: it has no padding, so its row pads and unpads
+ /// here, and takes the IV only with the key, so each message expands the key
+ /// again.
++#[cfg(verified_garbage)]
+ fn vg_cbc(key: &[u8], encrypt: bool, input: &[u8], buf: &mut Vec<u8>) {
+     use verified_garbage::cipher::aes::{AesCbcDecryptor, AesCbcEncryptor};
+     buf.clear();
+@@ -181,11 +187,13 @@ macro_rules! cbc {
+     ($len:literal, $encrypt:literal) => {
+         const KEY: [u8; $len] = [0; $len];
+ 
++        #[cfg(aws_lc_rs)]
+         type Aws = (
+             aws_lc_rs::cipher::PaddedBlockEncryptingKey,
+             aws_lc_rs::cipher::PaddedBlockDecryptingKey,
+         );
+ 
++        #[cfg(aws_lc_rs)]
+         fn aws_cbc(size: Size) -> Cbc<Aws> {
+             use aws_lc_rs::cipher::{
+                 PaddedBlockDecryptingKey, PaddedBlockEncryptingKey, UnboundCipherKey,
+@@ -196,6 +204,7 @@ macro_rules! cbc {
+             Cbc::new((enc, dec), &KEY, $encrypt, size)
+         }
+ 
++        #[cfg(aws_lc_rs)]
+         #[bench(args = SIZES, setup = aws_cbc)]
+         fn aws_lc_rs(c: &mut Cbc<Aws>) {
+             use aws_lc_rs::cipher::{DecryptionContext, EncryptionContext};
+@@ -239,6 +248,7 @@ macro_rules! cbc {
+         }
+ 
+         /// The input, after checking verified-garbage's output matches rind's.
++        #[cfg(verified_garbage)]
+         fn vg_setup(size: Size) -> Cbc<()> {
+             use rind::cipher::{AesCbcDecryptingKey, AesCbcEncryptingKey, CbcIv};
+             let mut c = Cbc::new((), &KEY, $encrypt, size);
+@@ -261,6 +271,7 @@ macro_rules! cbc {
+             c
+         }
+ 
++        #[cfg(verified_garbage)]
+         #[bench(args = SIZES, setup = vg_setup)]
+         fn verified_garbage(c: &mut Cbc<()>) {
+             vg_cbc(&KEY, $encrypt, &c.input, &mut c.buf);
+@@ -322,6 +333,7 @@ macro_rules! cbc_key {
+ 
+             use super::*;
+ 
++            #[cfg(aws_lc_rs)]
+             #[bench]
+             fn decrypt() {
+                 use ::aws_lc_rs::cipher::{PaddedBlockDecryptingKey, UnboundCipherKey};
+@@ -384,10 +396,12 @@ mod chacha20 {
+         c.key.apply_keystream(&NONCE, 0, &mut c.buf).unwrap();
+     }
+ 
++    #[cfg(verified_garbage)]
+     type Vg = (verified_garbage::cipher::chacha20::ChaCha20, [u8; 16]);
+ 
+     /// verified-garbage's cipher and its counter and nonce, after checking
+     /// its keystream matches rind's.
++    #[cfg(verified_garbage)]
+     fn vg_chacha(size: Size) -> Cipher<Vg> {
+         use verified_garbage::cipher::chacha20::ChaCha20;
+         let mut counter_nonce = [0u8; 16];
+@@ -408,6 +422,7 @@ mod chacha20 {
+ 
+     /// Restarting the keystream for the nonce is verified-garbage's
+     /// per-message cost, as rind's call starts from the key and nonce.
++    #[cfg(verified_garbage)]
+     #[bench(args = SIZES, setup = vg_chacha)]
+     fn verified_garbage(c: &mut Cipher<Vg>) {
+         let (cipher, counter_nonce) = &mut c.key;
+@@ -425,11 +440,13 @@ mod quic_header_protection {
+     /// verified-garbage's mask. As rustls does, the AES key is expanded
+     /// once; ChaCha20 takes the sample as its counter and nonce, so each
+     /// mask starts a cipher.
++    #[cfg(verified_garbage)]
+     struct VgMask {
+         aes: Option<verified_garbage::cipher::aes::AesEcb>,
+         chacha: [u8; 32],
+     }
+ 
++    #[cfg(verified_garbage)]
+     impl VgMask {
+         /// The mask for `key`, an AES one or else ChaCha20's, after checking it
+         /// matches rind's.
+@@ -476,11 +493,13 @@ mod quic_header_protection {
+                 key.new_mask(&SAMPLE).unwrap()
+             }
+ 
++            #[cfg(aws_lc_rs)]
+             fn aws_key() -> aws_lc_rs::aead::quic::HeaderProtectionKey {
+                 aws_lc_rs::aead::quic::HeaderProtectionKey::new(&aws_lc_rs::aead::quic::$alg, &KEY)
+                     .unwrap()
+             }
+ 
++            #[cfg(aws_lc_rs)]
+             #[bench(setup = aws_key)]
+             fn aws_lc_rs(key: &aws_lc_rs::aead::quic::HeaderProtectionKey) -> [u8; 5] {
+                 key.new_mask(&SAMPLE).unwrap()
+@@ -498,10 +517,12 @@ mod quic_header_protection {
+                 key.mask(&SAMPLE)
+             }
+ 
++            #[cfg(verified_garbage)]
+             fn vg_key() -> VgMask {
+                 VgMask::new(&rind::aead::quic::$alg, &KEY, $aes)
+             }
+ 
++            #[cfg(verified_garbage)]
+             #[bench(setup = vg_key)]
+             fn verified_garbage(vg: &VgMask) -> [u8; 5] {
+                 vg.mask()
+diff --git a/rind-bench/benches/ed25519.rs b/rind-bench/benches/ed25519.rs
+index a6e717f..f105b20 100644
+--- a/rind-bench/benches/ed25519.rs
++++ b/rind-bench/benches/ed25519.rs
+@@ -46,10 +46,12 @@ mod ed25519_keygen {
+         );
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_rng() -> aws_lc_rs::rand::SystemRandom {
+         aws_lc_rs::rand::SystemRandom::new()
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_rng)]
+     fn aws_lc_rs(rng: &aws_lc_rs::rand::SystemRandom) {
+         black_box(
+@@ -94,6 +96,7 @@ mod ed25519_keygen {
+     }
+ 
+     /// Checks verified-garbage's public key against rind's, from a fixed seed.
++    #[cfg(verified_garbage)]
+     fn vg_checked() {
+         use verified_garbage::ed25519::SigningKey;
+         let seed = [7u8; 32];
+@@ -108,6 +111,7 @@ mod ed25519_keygen {
+ 
+     // verified-garbage has no key generation or PKCS#8 encoding: a random
+     // seed and its public key.
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_checked)]
+     fn verified_garbage(_: &()) {
+         use verified_garbage::ed25519::SigningKey;
+@@ -141,11 +145,13 @@ mod ed25519_verify {
+         public_key.verify(MESSAGE, SIGNATURE).unwrap();
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_key() -> aws_lc_rs::signature::ParsedPublicKey {
+         aws_lc_rs::signature::ParsedPublicKey::new(&aws_lc_rs::signature::ED25519, PUBLIC_KEY)
+             .unwrap()
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_key)]
+     fn aws_lc_rs(public_key: &aws_lc_rs::signature::ParsedPublicKey) {
+         public_key.verify_sig(MESSAGE, SIGNATURE).unwrap();
+@@ -183,10 +189,12 @@ mod ed25519_verify {
+         public_key.verify(SIGNATURE, MESSAGE).unwrap();
+     }
+ 
++    #[cfg(verified_garbage)]
+     fn vg_key() -> verified_garbage::ed25519::VerifyingKey {
+         verified_garbage::ed25519::VerifyingKey::from_bytes(PUBLIC_KEY)
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_key)]
+     fn verified_garbage(public_key: &verified_garbage::ed25519::VerifyingKey) {
+         public_key.verify(MESSAGE, SIGNATURE).unwrap();
+@@ -229,6 +237,7 @@ mod ed25519_sign {
+         black_box(private_key.sign(SIGNED));
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_key() -> aws_lc_rs::signature::Ed25519KeyPair {
+         use aws_lc_rs::{rand, signature};
+         let rng = rand::SystemRandom::new();
+@@ -236,6 +245,7 @@ mod ed25519_sign {
+         signature::Ed25519KeyPair::from_pkcs8(private_key.as_ref()).unwrap()
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_key)]
+     fn aws_lc_rs(private_key: &aws_lc_rs::signature::Ed25519KeyPair) {
+         black_box(private_key.sign(SIGNED));
+@@ -275,6 +285,7 @@ mod ed25519_sign {
+ 
+     /// A random key, after checking it signs as rind's of the same seed
+     /// does, and that rind verifies its signature: Ed25519 is deterministic.
++    #[cfg(verified_garbage)]
+     fn vg_key() -> verified_garbage::ed25519::SigningKey {
+         use rind::ed25519::{KeyPair, PublicKey};
+         let mut seed = [0u8; 32];
+@@ -290,6 +301,7 @@ mod ed25519_sign {
+         signing_key
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_key)]
+     fn verified_garbage(signing_key: &verified_garbage::ed25519::SigningKey) {
+         black_box(signing_key.sign(SIGNED));
+diff --git a/rind-bench/benches/hkdf.rs b/rind-bench/benches/hkdf.rs
+index 042c33e..bc77e41 100644
+--- a/rind-bench/benches/hkdf.rs
++++ b/rind-bench/benches/hkdf.rs
+@@ -10,6 +10,7 @@ const INFO: [&[u8]; 1] = [b"label"];
+ 
+ struct Len(usize);
+ 
++#[cfg(aws_lc_rs)]
+ impl aws_lc_rs::hkdf::KeyType for Len {
+     fn len(&self) -> usize {
+         self.0
+@@ -24,6 +25,7 @@ impl ring::hkdf::KeyType for Len {
+ 
+ // verified-garbage has no HKDF, so this is RFC 5869 over its HMAC, as rind's
+ // glue would run it.
++#[cfg(verified_garbage)]
+ fn vg_expand<V: verified_garbage::hmac::HmacHash>(prk: &[u8], info: &[u8], out: &mut [u8]) {
+     let mut previous: Option<V::Output> = None;
+     for (counter, chunk) in (1u8..).zip(out.chunks_mut(V::OUTPUT_SIZE)) {
+@@ -39,6 +41,7 @@ fn vg_expand<V: verified_garbage::hmac::HmacHash>(prk: &[u8], info: &[u8], out:
+     }
+ }
+ 
++#[cfg(verified_garbage)]
+ fn vg_extract_expand<V: verified_garbage::hmac::HmacHash>(out: &mut [u8]) {
+     let prk = verified_garbage::hmac::Hmac::<V>::mac(b"salt", &SECRET);
+     vg_expand::<V>(prk.as_ref(), INFO[0], out);
+@@ -91,6 +94,7 @@ macro_rules! rows {
+                 out
+             }
+ 
++            #[cfg(aws_lc_rs)]
+             #[bench]
+             fn aws_lc_rs() -> [u8; 32] {
+                 let mut out = [0u8; 32];
+@@ -141,6 +145,7 @@ macro_rules! rows {
+             )?
+ 
+             /// Checks verified-garbage derives the key rind does.
++            #[cfg(verified_garbage)]
+             fn vg_checked() {
+                 let mut expected = [0u8; 32];
+                 rind::hkdf::Salt::new(&$rind, b"salt")
+@@ -153,6 +158,7 @@ macro_rules! rows {
+                 assert_eq!(out, expected);
+             }
+ 
++            #[cfg(verified_garbage)]
+             #[bench(setup = vg_checked)]
+             fn verified_garbage(_: &()) -> [u8; 32] {
+                 let mut out = [0u8; 32];
+@@ -182,6 +188,7 @@ macro_rules! rows {
+                 out
+             }
+ 
++            #[cfg(aws_lc_rs)]
+             // aws-lc-rs's `extract` defers extraction to each expansion, so
+             // its PRK is computed here instead.
+             pub(super) fn aws_prk() -> aws_lc_rs::hkdf::Prk {
+@@ -192,6 +199,7 @@ macro_rules! rows {
+                 aws_lc_rs::hkdf::Prk::new_less_safe(aws_lc_rs::hkdf::$hkdf, prk.as_ref())
+             }
+ 
++            #[cfg(aws_lc_rs)]
+             #[bench(setup = aws_prk)]
+             fn aws_lc_rs(prk: &aws_lc_rs::hkdf::Prk) -> [u8; 32] {
+                 let mut out = [0u8; 32];
+@@ -243,10 +251,12 @@ macro_rules! rows {
+                 }
+             )?
+ 
++            #[cfg(verified_garbage)]
+             fn vg_prk() -> <$vg as verified_garbage::hashes::HashFunction>::Output {
+                 verified_garbage::hmac::Hmac::<$vg>::mac(b"salt", &SECRET)
+             }
+ 
++            #[cfg(verified_garbage)]
+             #[bench(setup = vg_prk)]
+             fn verified_garbage(prk: &<$vg as verified_garbage::hashes::HashFunction>::Output) -> [u8; 32] {
+                 let mut out = [0u8; 32];
+@@ -272,7 +282,9 @@ macro_rules! rows {
+         mod expand_aes_256_gcm_key {
+             use std::hint::black_box;
+ 
+-            use super::expand::{aws_prk, ring_prk, rind_prk};
++            #[cfg(aws_lc_rs)]
++            use super::expand::aws_prk;
++            use super::expand::{ring_prk, rind_prk};
+             use super::*;
+             use swole::bench;
+ 
+@@ -284,6 +296,7 @@ macro_rules! rows {
+                 ));
+             }
+ 
++            #[cfg(aws_lc_rs)]
+             #[bench(setup = aws_prk)]
+             fn aws_lc_rs(prk: &aws_lc_rs::hkdf::Prk) {
+                 black_box(aws_lc_rs::aead::UnboundKey::from(
+diff --git a/rind-bench/benches/hmac.rs b/rind-bench/benches/hmac.rs
+index 177d7b5..4739c53 100644
+--- a/rind-bench/benches/hmac.rs
++++ b/rind-bench/benches/hmac.rs
+@@ -27,6 +27,7 @@ macro_rules! rows {
+             ctx.sign()
+         }
+ 
++        #[cfg(aws_lc_rs)]
+         #[bench(args = HASH_SIZES, setup = input)]
+         fn aws_lc_rs(input: &[u8]) -> ::aws_lc_rs::hmac::Tag {
+             let mut ctx = ::aws_lc_rs::hmac::Context::with_key(&::aws_lc_rs::hmac::Key::new(
+@@ -52,6 +53,7 @@ macro_rules! rows {
+ 
+         /// The message, after checking verified-garbage's MAC of it matches
+         /// rind's.
++        #[cfg(verified_garbage)]
+         fn vg_input(size: Size) -> Buf {
+             let input = size.zeros();
+             assert_eq!(
+@@ -61,6 +63,7 @@ macro_rules! rows {
+             input
+         }
+ 
++        #[cfg(verified_garbage)]
+         #[bench(args = HASH_SIZES, setup = vg_input)]
+         fn verified_garbage(input: &[u8]) -> impl AsRef<[u8]> + use<> {
+             let mut ctx = ::verified_garbage::hmac::Hmac::<$vg>::new(&KEY);
+@@ -86,6 +89,7 @@ macro_rules! rows {
+             }
+         }
+ 
++        #[cfg(aws_lc_rs)]
+         mod aws_lc_rs {
+             use swole::bench;
+ 
+@@ -121,6 +125,7 @@ macro_rules! rows {
+         }
+ 
+         // Its keyed state, cloned per message, is the key schedule reused.
++        #[cfg(verified_garbage)]
+         mod verified_garbage {
+             use swole::bench;
+ 
+diff --git a/rind-bench/benches/mlkem.rs b/rind-bench/benches/mlkem.rs
+index 6602d64..1a15715 100644
+--- a/rind-bench/benches/mlkem.rs
++++ b/rind-bench/benches/mlkem.rs
+@@ -95,6 +95,7 @@ mod ossl {
+ 
+ /// A verified-garbage ML-KEM-768 key, which it generates only from a seed:
+ /// drawn here, as the other libraries draw theirs.
++#[cfg(verified_garbage)]
+ fn vg_generate() -> verified_garbage::mlkem768::DecapsulationKey768 {
+     let mut seed = [0u8; 64];
+     getrandom::fill(&mut seed).unwrap();
+@@ -103,6 +104,7 @@ fn vg_generate() -> verified_garbage::mlkem768::DecapsulationKey768 {
+ 
+ /// Checks that verified-garbage and rind each decapsulate the other's
+ /// ciphertexts to the secret it encapsulated.
++#[cfg(verified_garbage)]
+ fn vg_agrees_with_rind() {
+     use rind::kem::*;
+     use verified_garbage::mlkem768::EncapsulationKey768;
+@@ -128,6 +130,7 @@ fn vg_agrees_with_rind() {
+ /// A set's key generation against aws-lc-rs, libcrux, and rind.
+ macro_rules! keygen_rows {
+     ($set:ident, $aws:ident, $libcrux:ident) => {
++        #[cfg(aws_lc_rs)]
+         #[bench]
+         fn aws_lc_rs() {
+             use aws_lc_rs::kem;
+@@ -155,6 +158,7 @@ macro_rules! keygen_rows {
+ /// encoded key each time.
+ macro_rules! encaps_rows {
+     ($set:ident, $aws:ident, $libcrux:ident, $public:ident) => {
++        #[cfg(aws_lc_rs)]
+         fn aws_key() -> Vec<u8> {
+             use aws_lc_rs::kem;
+             let decaps = kem::DecapsulationKey::generate(&kem::$aws).unwrap();
+@@ -167,6 +171,7 @@ macro_rules! encaps_rows {
+                 .to_vec()
+         }
+ 
++        #[cfg(aws_lc_rs)]
+         #[bench(setup = aws_key)]
+         fn aws_lc_rs(encaps_bytes: &[u8]) {
+             use aws_lc_rs::kem;
+@@ -214,6 +219,7 @@ macro_rules! encaps_rows {
+ /// encoded ciphertext each time.
+ macro_rules! decaps_rows {
+     ($set:ident, $aws:ident, $libcrux:ident, $private:ident, $ciphertext:ident) => {
++        #[cfg(aws_lc_rs)]
+         fn aws_pair() -> (aws_lc_rs::kem::DecapsulationKey, Vec<u8>) {
+             use aws_lc_rs::kem;
+             let decaps = kem::DecapsulationKey::generate(&kem::$aws).unwrap();
+@@ -221,6 +227,7 @@ macro_rules! decaps_rows {
+             (decaps, ciphertext.as_ref().to_vec())
+         }
+ 
++        #[cfg(aws_lc_rs)]
+         #[bench(setup = aws_pair)]
+         fn aws_lc_rs((decaps, ciphertext): &(aws_lc_rs::kem::DecapsulationKey, Vec<u8>)) {
+             let ciphertext = aws_lc_rs::kem::Ciphertext::from(ciphertext.as_slice());
+@@ -346,12 +353,14 @@ mod mlkem768_keygen {
+         black_box(decaps.raw_public_key().unwrap());
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench]
+     fn rustcrypto() {
+         use ml_kem::{Kem, MlKem768};
+         black_box(MlKem768::generate_keypair());
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_agrees_with_rind)]
+     fn verified_garbage(_: &()) {
+         black_box(vg_generate());
+@@ -402,11 +411,13 @@ mod mlkem768_encaps {
+         black_box(encaps.encapsulate());
+     }
+ 
++    #[cfg(verified_garbage)]
+     fn vg_key() -> [u8; 1184] {
+         vg_agrees_with_rind();
+         *vg_generate().encapsulation_key().as_bytes()
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_key)]
+     fn verified_garbage(encaps: &[u8; 1184]) {
+         use verified_garbage::mlkem768::EncapsulationKey768;
+@@ -478,6 +489,7 @@ mod mlkem768_decaps {
+         black_box(decaps.decapsulate_slice(ciphertext).unwrap());
+     }
+ 
++    #[cfg(verified_garbage)]
+     fn vg_pair() -> (verified_garbage::mlkem768::DecapsulationKey768, [u8; 1088]) {
+         vg_agrees_with_rind();
+         let decaps = vg_generate();
+@@ -485,6 +497,7 @@ mod mlkem768_decaps {
+         (decaps, ciphertext)
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_pair)]
+     fn verified_garbage(
+         (decaps, ciphertext): &(verified_garbage::mlkem768::DecapsulationKey768, [u8; 1088]),
+@@ -536,6 +549,7 @@ mod mlkem768_combined {
+         black_box(ossl::decaps(&decaps, &ciphertext));
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench]
+     fn aws_lc_rs() {
+         use aws_lc_rs::kem;
+@@ -584,6 +598,7 @@ mod mlkem768_combined {
+         black_box(decaps.decapsulate(&ciphertext));
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_agrees_with_rind)]
+     fn verified_garbage(_: &()) {
+         use verified_garbage::mlkem768::EncapsulationKey768;
+diff --git a/rind-bench/benches/p256.rs b/rind-bench/benches/p256.rs
+index b837af2..833dc1b 100644
+--- a/rind-bench/benches/p256.rs
++++ b/rind-bench/benches/p256.rs
+@@ -7,6 +7,7 @@ use common::{Dit, dit};
+ 
+ // verified-garbage has no key generation: a random scalar, drawn again until
+ // it is in range, and its public key.
++#[cfg(verified_garbage)]
+ fn vg_generate() -> (
+     verified_garbage::ec::PrivateKey<verified_garbage::ec::P256>,
+     verified_garbage::ec::PublicKey<verified_garbage::ec::P256>,
+@@ -47,12 +48,14 @@ fn ring_rng() -> ring::rand::SystemRandom {
+     ring::rand::SystemRandom::new()
+ }
+ 
++#[cfg(aws_lc_rs)]
+ fn aws_rng() -> aws_lc_rs::rand::SystemRandom {
+     aws_lc_rs::rand::SystemRandom::new()
+ }
+ 
+ /// The peer's key as verified-garbage takes it, after checking its key
+ /// agreement against rind's.
++#[cfg(verified_garbage)]
+ fn vg_peer() -> [u8; 65] {
+     vg_agrees_with_rind();
+     *PUBLIC_KEY
+@@ -63,6 +66,7 @@ fn rind_ecdsa_key() -> rind::ecdsa::KeyPair {
+ }
+ 
+ /// A verified-garbage signing key, after rind verifies its signature.
++#[cfg(verified_garbage)]
+ fn vg_signing_key() -> verified_garbage::ec::PrivateKey<verified_garbage::ec::P256> {
+     use rind::ecdsa::{PublicKey, verify};
+     use verified_garbage::hashes::sha256::Sha256;
+@@ -73,6 +77,7 @@ fn vg_signing_key() -> verified_garbage::ec::PrivateKey<verified_garbage::ec::P2
+     signing_key
+ }
+ 
++#[cfg(verified_garbage)]
+ fn vg_verify_key() -> verified_garbage::ec::PublicKey<verified_garbage::ec::P256> {
+     verified_garbage::ec::PublicKey::from_bytes(VERIFY_KEY)
+ }
+@@ -111,6 +116,7 @@ mod p256_ecdh {
+         .unwrap();
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_rng)]
+     fn aws_lc_rs(rng: &aws_lc_rs::rand::SystemRandom) {
+         use aws_lc_rs::{agreement, error};
+@@ -157,6 +163,7 @@ mod p256_ecdh {
+         black_box(secret);
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_peer)]
+     fn verified_garbage(peer_bytes: &[u8; 65]) {
+         use verified_garbage::ec::PublicKey;
+@@ -214,6 +221,7 @@ mod p256_keygen {
+         black_box(our_private_key.compute_public_key().unwrap());
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_rng)]
+     fn aws_lc_rs(rng: &aws_lc_rs::rand::SystemRandom) {
+         use aws_lc_rs::agreement;
+@@ -231,6 +239,7 @@ mod p256_keygen {
+         black_box(our_private_key.public_key());
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = dit)]
+     fn rind(_dit: &Dit<()>) {
+         use rind::agreement::*;
+@@ -238,6 +247,7 @@ mod p256_keygen {
+         black_box(our_private_key.public_key());
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_agrees_with_rind)]
+     fn verified_garbage(_: &()) {
+         black_box(vg_generate());
+@@ -261,6 +271,7 @@ mod p256_ecdsa_keygen {
+ 
+     use super::*;
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench]
+     fn aws_lc_rs() {
+         use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
+@@ -269,6 +280,7 @@ mod p256_ecdsa_keygen {
+         black_box(key.public_key().as_ref());
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = dit)]
+     fn rind(_dit: &Dit<()>) {
+         use rind::ecdsa::{KeyPair, sign};
+@@ -277,6 +289,7 @@ mod p256_ecdsa_keygen {
+         black_box(key.public_key().as_ref());
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_agrees_with_rind)]
+     fn verified_garbage(_: &()) {
+         black_box(vg_generate());
+@@ -311,6 +324,7 @@ mod p256_ecdsa_verify {
+         public_key.verify(MESSAGE, SIGNATURE).unwrap();
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_key() -> aws_lc_rs::signature::UnparsedPublicKey<&'static [u8]> {
+         aws_lc_rs::signature::UnparsedPublicKey::new(
+             &aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED,
+@@ -318,6 +332,7 @@ mod p256_ecdsa_verify {
+         )
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_key)]
+     fn aws_lc_rs(public_key: &aws_lc_rs::signature::UnparsedPublicKey<&'static [u8]>) {
+         public_key.verify(MESSAGE, SIGNATURE).unwrap();
+@@ -342,6 +357,7 @@ mod p256_ecdsa_verify {
+     }
+ 
+     // verified-garbage takes the key's bytes and validates it on every verify.
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_verify_key)]
+     fn verified_garbage(public_key: &verified_garbage::ec::PublicKey<verified_garbage::ec::P256>) {
+         use verified_garbage::hashes::sha256::Sha256;
+@@ -401,8 +417,10 @@ mod p256_ecdsa_verify_der {
+         public_key.verify(MESSAGE, signature).unwrap();
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     type AwsKey = aws_lc_rs::signature::UnparsedPublicKey<&'static [u8]>;
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_input() -> (AwsKey, Vec<u8>) {
+         let public_key = aws_lc_rs::signature::UnparsedPublicKey::new(
+             &aws_lc_rs::signature::ECDSA_P256_SHA256_ASN1,
+@@ -411,6 +429,7 @@ mod p256_ecdsa_verify_der {
+         (public_key, common::der_signature(SIGNATURE))
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_input)]
+     fn aws_lc_rs((public_key, signature): &(AwsKey, Vec<u8>)) {
+         public_key.verify(MESSAGE, signature).unwrap();
+@@ -465,11 +484,13 @@ mod p256_ecdsa_verify_parsed {
+ 
+     use super::*;
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_key() -> aws_lc_rs::signature::ParsedPublicKey {
+         use aws_lc_rs::signature;
+         signature::ParsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, VERIFY_KEY).unwrap()
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_key)]
+     fn aws_lc_rs(public_key: &aws_lc_rs::signature::ParsedPublicKey) {
+         public_key.verify_sig(MESSAGE, SIGNATURE).unwrap();
+@@ -492,6 +513,7 @@ mod p256_ecdsa_verify_digest {
+ 
+     use super::*;
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_input() -> (
+         aws_lc_rs::signature::ParsedPublicKey,
+         aws_lc_rs::digest::Digest,
+@@ -503,6 +525,7 @@ mod p256_ecdsa_verify_digest {
+         (public_key, digest::digest(&digest::SHA256, MESSAGE))
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_input)]
+     fn aws_lc_rs(
+         (public_key, digest): &(
+@@ -525,6 +548,7 @@ mod p256_ecdsa_verify_digest {
+         public_key.verify_digest(digest, SIGNATURE).unwrap();
+     }
+ 
++    #[cfg(verified_garbage)]
+     fn vg_input() -> (
+         verified_garbage::ec::PublicKey<verified_garbage::ec::P256>,
+         [u8; 32],
+@@ -533,6 +557,7 @@ mod p256_ecdsa_verify_digest {
+     }
+ 
+     // verified-garbage validates the key on every verify, which rind's row parses once.
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_input)]
+     fn verified_garbage(
+         (public_key, digest): &(
+@@ -576,6 +601,7 @@ mod p256_ecdsa_sign {
+         black_box(private_key.sign(rng, MESSAGE).unwrap());
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_key() -> (
+         aws_lc_rs::signature::EcdsaKeyPair,
+         aws_lc_rs::rand::SystemRandom,
+@@ -596,6 +622,7 @@ mod p256_ecdsa_sign {
+         (private_key, rng)
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_key)]
+     fn aws_lc_rs(
+         (private_key, rng): &(
+@@ -629,6 +656,7 @@ mod p256_ecdsa_sign {
+     }
+ 
+     // verified-garbage signs deterministically (RFC 6979), where rind hedges its nonce.
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_signing_key)]
+     fn verified_garbage(
+         signing_key: &verified_garbage::ec::PrivateKey<verified_garbage::ec::P256>,
+@@ -702,6 +730,7 @@ mod p256_ecdsa_sign_digest {
+ 
+     use super::*;
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_input() -> (
+         aws_lc_rs::signature::EcdsaKeyPair,
+         aws_lc_rs::digest::Digest,
+@@ -720,6 +749,7 @@ mod p256_ecdsa_sign_digest {
+         (private_key, digest::digest(&digest::SHA256, MESSAGE))
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_input)]
+     fn aws_lc_rs(
+         (private_key, digest): &(
+@@ -740,6 +770,7 @@ mod p256_ecdsa_sign_digest {
+         black_box(signing_key.sign_digest(digest).unwrap());
+     }
+ 
++    #[cfg(verified_garbage)]
+     fn vg_input() -> (
+         verified_garbage::ec::PrivateKey<verified_garbage::ec::P256>,
+         [u8; 32],
+@@ -748,6 +779,7 @@ mod p256_ecdsa_sign_digest {
+     }
+ 
+     // verified-garbage signs deterministically (RFC 6979), where rind hedges its nonce.
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_input)]
+     fn verified_garbage(
+         (signing_key, digest): &(
+@@ -768,11 +800,13 @@ mod p256_ecdh_stored {
+ 
+     use super::*;
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_key() -> aws_lc_rs::agreement::PrivateKey {
+         use aws_lc_rs::agreement;
+         agreement::PrivateKey::from_private_key(&agreement::ECDH_P256, &SCALAR).unwrap()
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_key)]
+     fn aws_lc_rs(key: &aws_lc_rs::agreement::PrivateKey) {
+         use aws_lc_rs::{agreement, error};
+@@ -795,6 +829,7 @@ mod p256_ecdh_stored {
+         black_box(key.agree(PUBLIC_KEY).unwrap());
+     }
+ 
++    #[cfg(verified_garbage)]
+     fn vg_key() -> (
+         verified_garbage::ec::PrivateKey<verified_garbage::ec::P256>,
+         [u8; 65],
+@@ -806,6 +841,7 @@ mod p256_ecdh_stored {
+         )
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_key)]
+     fn verified_garbage(
+         (key, peer_bytes): &(
+@@ -865,6 +901,7 @@ mod p256_ecdsa_load_pkcs8 {
+         );
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench]
+     fn aws_lc_rs() {
+         use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+@@ -898,6 +935,7 @@ mod p256_ecdsa_load_sec1 {
+     use super::*;
+ 
+     // aws-lc-rs takes SEC 1 as the private key's own DER.
++    #[cfg(aws_lc_rs)]
+     #[bench]
+     fn aws_lc_rs() {
+         use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+@@ -928,6 +966,7 @@ mod p256_ecdsa_load_sec1 {
+ 
+ // Checks verified-garbage's public key and exchange against rind's, from a
+ // fixed scalar, before any of its rows times them.
++#[cfg(verified_garbage)]
+ fn vg_agrees_with_rind() {
+     use rind::agreement::{self, ECDH_P256};
+     use verified_garbage::ec::{PrivateKey, PublicKey};
+diff --git a/rind-bench/benches/sha2.rs b/rind-bench/benches/sha2.rs
+index 41be462..d647876 100644
+--- a/rind-bench/benches/sha2.rs
++++ b/rind-bench/benches/sha2.rs
+@@ -21,6 +21,7 @@ macro_rules! rows {
+             ctx.finish()
+         }
+ 
++        #[cfg(aws_lc_rs)]
+         #[bench(args = HASH_SIZES, setup = input)]
+         fn aws_lc_rs(input: &[u8]) -> aws_lc_rs::digest::Digest {
+             let mut ctx = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::$ring);
+@@ -45,6 +46,7 @@ macro_rules! rows {
+ 
+         /// The message, after checking verified-garbage's digest of it
+         /// matches rind's.
++        #[cfg(verified_garbage)]
+         fn vg_input(size: Size) -> Buf {
+             let input = size.zeros();
+             assert_eq!(
+@@ -54,6 +56,7 @@ macro_rules! rows {
+             input
+         }
+ 
++        #[cfg(verified_garbage)]
+         #[bench(args = HASH_SIZES, setup = vg_input)]
+         fn verified_garbage(input: &[u8]) -> impl AsRef<[u8]> + use<> {
+             let mut ctx = <$vg>::new();
+@@ -157,6 +160,7 @@ mod sha256_updates {
+         Dit::hold(message(chunk))
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(args = CHUNKS, setup = message)]
+     fn aws_lc_rs((input, chunk): &(Buf, usize)) -> aws_lc_rs::digest::Digest {
+         let mut ctx = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
+diff --git a/rind-bench/benches/sha3.rs b/rind-bench/benches/sha3.rs
+index ba69a6b..1bf5b55 100644
+--- a/rind-bench/benches/sha3.rs
++++ b/rind-bench/benches/sha3.rs
+@@ -13,6 +13,7 @@ fn rind_input(size: Size) -> Dit<Buf> {
+ /// Each SHA-3 hash's rows.
+ macro_rules! rows {
+     ($alg:ident, $rustcrypto:ty, $libcrux:path, $openssl:ident, $vg:ty) => {
++        #[cfg(aws_lc_rs)]
+         #[bench(args = HASH_SIZES, setup = input)]
+         fn aws_lc_rs(input: &[u8]) -> aws_lc_rs::digest::Digest {
+             let mut ctx = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::$alg);
+@@ -59,6 +60,7 @@ macro_rules! rows {
+ 
+         /// The message, after checking verified-garbage's digest of it
+         /// matches rind's.
++        #[cfg(verified_garbage)]
+         fn vg_input(size: Size) -> Buf {
+             let input = size.zeros();
+             assert_eq!(
+@@ -68,6 +70,7 @@ macro_rules! rows {
+             input
+         }
+ 
++        #[cfg(verified_garbage)]
+         #[bench(args = HASH_SIZES, setup = vg_input)]
+         fn verified_garbage(input: &[u8]) -> impl AsRef<[u8]> + use<> {
+             let mut ctx = <$vg>::new();
+diff --git a/rind-bench/benches/x25519.rs b/rind-bench/benches/x25519.rs
+index 2b9a344..d00652a 100644
+--- a/rind-bench/benches/x25519.rs
++++ b/rind-bench/benches/x25519.rs
+@@ -13,12 +13,14 @@ fn ring_rng() -> ring::rand::SystemRandom {
+     ring::rand::SystemRandom::new()
+ }
+ 
++#[cfg(aws_lc_rs)]
+ fn aws_rng() -> aws_lc_rs::rand::SystemRandom {
+     aws_lc_rs::rand::SystemRandom::new()
+ }
+ 
+ // Checks verified-garbage's public key and exchange against rind's, from a
+ // fixed scalar, before any of its rows times them.
++#[cfg(verified_garbage)]
+ fn vg_agrees_with_rind() {
+     use verified_garbage::x25519::{PrivateKey, PublicKey};
+     let key = PrivateKey::from_bytes(&SCALAR);
+@@ -79,6 +81,7 @@ mod x25519_ecdh {
+         .unwrap();
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_rng)]
+     fn aws_lc_rs(rng: &aws_lc_rs::rand::SystemRandom) {
+         use aws_lc_rs::{agreement, error};
+@@ -117,10 +120,12 @@ mod x25519_ecdh {
+         rind_ecdh()
+     }
+ 
++    #[cfg(verified_garbage)]
+     fn vg_checked() {
+         vg_agrees_with_rind();
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_checked)]
+     fn verified_garbage(_: &()) {
+         use verified_garbage::x25519::{PrivateKey, PublicKey};
+@@ -181,6 +186,7 @@ mod x25519_keygen {
+         black_box(key.compute_public_key().unwrap());
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_rng)]
+     fn aws_lc_rs(rng: &aws_lc_rs::rand::SystemRandom) {
+         use aws_lc_rs::agreement;
+@@ -213,10 +219,12 @@ mod x25519_keygen {
+         black_box(libcrux_ecdh::x25519_key_gen(&mut getrandom::SysRng).unwrap());
+     }
+ 
++    #[cfg(verified_garbage)]
+     fn vg_checked() {
+         vg_agrees_with_rind();
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_checked)]
+     fn verified_garbage(_: &()) {
+         let key = verified_garbage::x25519::PrivateKey::generate().unwrap();
+@@ -238,11 +246,13 @@ mod x25519_ecdh_stored {
+ 
+     use super::*;
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_key() -> aws_lc_rs::agreement::PrivateKey {
+         use aws_lc_rs::agreement;
+         agreement::PrivateKey::from_private_key(&agreement::X25519, &SCALAR).unwrap()
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(setup = aws_key)]
+     fn aws_lc_rs(key: &aws_lc_rs::agreement::PrivateKey) {
+         use aws_lc_rs::{agreement, error};
+@@ -266,11 +276,13 @@ mod x25519_ecdh_stored {
+         black_box(key.agree(public_key).unwrap());
+     }
+ 
++    #[cfg(verified_garbage)]
+     fn vg_key() -> verified_garbage::x25519::PrivateKey {
+         vg_agrees_with_rind();
+         verified_garbage::x25519::PrivateKey::from_bytes(&SCALAR)
+     }
+ 
++    #[cfg(verified_garbage)]
+     #[bench(setup = vg_key)]
+     fn verified_garbage(key: &verified_garbage::x25519::PrivateKey) {
+         let peer = verified_garbage::x25519::PublicKey::from_bytes(PUBLIC_KEY);
+diff --git a/rind-bench/benches/xchacha20poly1305.rs b/rind-bench/benches/xchacha20poly1305.rs
+index 8202eee..f7032d6 100644
+--- a/rind-bench/benches/xchacha20poly1305.rs
++++ b/rind-bench/benches/xchacha20poly1305.rs
+@@ -6,8 +6,10 @@ use common::{AEAD_ROWS, Aead, Dit};
+ const KEY: [u8; 32] = [0; 32];
+ 
+ /// aws-lc's XChaCha20-Poly1305, which aws-lc-rs does not expose.
++#[cfg(aws_lc_rs)]
+ struct AwsXChaCha(*mut aws_lc_sys::EVP_AEAD_CTX);
+ 
++#[cfg(aws_lc_rs)]
+ impl AwsXChaCha {
+     fn new(key: &[u8; 32]) -> Self {
+         // SAFETY: the key pointer and length describe `key`, and aws-lc copies it.
+@@ -51,6 +53,7 @@ impl AwsXChaCha {
+     }
+ }
+ 
++#[cfg(aws_lc_rs)]
+ impl Drop for AwsXChaCha {
+     fn drop(&mut self) {
+         // SAFETY: `self.0` came from `EVP_AEAD_CTX_new` and is freed once.
+@@ -107,10 +110,12 @@ mod xchacha20poly1305 {
+ 
+     use super::*;
+ 
++    #[cfg(aws_lc_rs)]
+     fn aws_seal(row: Aead) -> Seal<AwsXChaCha> {
+         Seal::new(AwsXChaCha::new(&KEY), row)
+     }
+ 
++    #[cfg(aws_lc_rs)]
+     #[bench(args = AEAD_ROWS, setup = aws_seal)]
+     fn aws_lc_rs(s: &mut Seal<AwsXChaCha>) {
+         s.key.seal(s.aad, &mut s.buf);
+diff --git a/rind-bench/build.rs b/rind-bench/build.rs
+index a66e424..9123e83 100644
+--- a/rind-bench/build.rs
++++ b/rind-bench/build.rs
+@@ -2,13 +2,34 @@
+ //! it builds for, unless `RIND_BENCH_NO_GRAVIOLA` is set. Graviola panics on
+ //! a CPU without the features it asserts, and listing the benchmarks runs
+ //! each once, so `admin/bench-report` sets it on such a host.
++//!
++//! Sets `cfg(aws_lc_rs)` and `cfg(verified_garbage)` where those libraries
++//! build, so a target they do not build for, such as an ESP32-S3 running the
++//! bench files as firmware, leaves their rows out: aws-lc names no Xtensa CPU
++//! and needs an operating system, and verified-garbage is assembly for its
++//! architectures alone, little-endian (its `compile_error!`s say which).
+ 
+ fn main() {
+     println!("cargo::rustc-check-cfg=cfg(graviola)");
++    println!("cargo::rustc-check-cfg=cfg(aws_lc_rs)");
++    println!("cargo::rustc-check-cfg=cfg(verified_garbage)");
+     println!("cargo::rerun-if-env-changed=RIND_BENCH_NO_GRAVIOLA");
+     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
++    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
++    let endian = std::env::var("CARGO_CFG_TARGET_ENDIAN").unwrap();
+     let refused = std::env::var_os("RIND_BENCH_NO_GRAVIOLA").is_some();
+     if matches!(arch.as_str(), "x86_64" | "aarch64") && !refused {
+         println!("cargo::rustc-cfg=graviola");
+     }
++    if arch != "xtensa" && os != "none" {
++        println!("cargo::rustc-cfg=aws_lc_rs");
++    }
++    if endian == "little"
++        && matches!(
++            arch.as_str(),
++            "x86" | "x86_64" | "aarch64" | "arm" | "powerpc64" | "riscv64"
++        )
++    {
++        println!("cargo::rustc-cfg=verified_garbage");
++    }
+ }
+-- 
+2.47.3
+

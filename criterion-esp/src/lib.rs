@@ -254,7 +254,9 @@ fn observe(event: Event<'_>) {
     }
 }
 
-fn now() -> u32 {
+/// The installed cycle counter's count now, for a harness timing its own
+/// routines through [`bench_timed`].
+pub fn now() -> u32 {
     let clock = CLOCK.load(Ordering::Relaxed);
     assert!(clock != 0, "criterion-esp: call set_clock first");
     // SAFETY: CLOCK only ever holds a `fn() -> u32`, stored by `set_clock`.
@@ -537,7 +539,41 @@ impl Bencher<'_> {
     }
 }
 
-fn run<F: FnMut(&mut Bencher<'_>)>(id: String, throughput: Option<Throughput>, mut f: F) {
+/// The timing every benchmark gets now, as [`set_config`] last set it.
+pub fn config() -> Config {
+    *CONFIG.lock().unwrap()
+}
+
+/// Times one benchmark whose routine times itself: `timed(n)` runs `n`
+/// iterations and returns the cycles of [`now`] they took, keeping any setup
+/// or per-call step outside that count. It is warmed up, sampled, filtered,
+/// excluded, observed, and printed exactly as `bench_function` is, so a
+/// harness other than criterion's API (such as swole's `#[bench]`) gets the
+/// same `RB:` lines and statistics.
+pub fn bench_timed(
+    id: String,
+    throughput: Option<Throughput>,
+    extra: &str,
+    timed: impl FnMut(u64) -> u32,
+) {
+    let mut timed = Some(timed);
+    run_extra(id, throughput, extra, |b| {
+        if let Some(t) = timed.take() {
+            b.measure(t);
+        }
+    });
+}
+
+fn run<F: FnMut(&mut Bencher<'_>)>(id: String, throughput: Option<Throughput>, f: F) {
+    run_extra(id, throughput, "", f);
+}
+
+fn run_extra<F: FnMut(&mut Bencher<'_>)>(
+    id: String,
+    throughput: Option<Throughput>,
+    extra: &str,
+    mut f: F,
+) {
     {
         let filter = FILTER.lock().unwrap();
         if !filter.is_empty() && !filter.iter().any(|p| id.starts_with(p.as_str())) {
@@ -601,7 +637,7 @@ fn run<F: FnMut(&mut Bencher<'_>)>(id: String, throughput: Option<Throughput>, m
             "{{\"type\":\"result\",\"id\":{},\"ns\":{:.3},\"ns_low\":{:.3},\"ns_high\":{:.3},",
             "\"throughput\":{},\"cycles\":{{\"median\":{:.1},\"min\":{:.1},\"p5\":{:.1},",
             "\"p95\":{:.1},\"max\":{:.1},\"mean\":{:.1},\"stddev\":{:.1}}},",
-            "\"cycles_per_byte\":{},\"samples\":{},\"iters_per_sample\":{}{}}}"
+            "\"cycles_per_byte\":{},\"samples\":{},\"iters_per_sample\":{}{}{}}}"
         ),
         quote(&id),
         ns(median),
@@ -620,7 +656,8 @@ fn run<F: FnMut(&mut Bencher<'_>)>(id: String, throughput: Option<Throughput>, m
         iters,
         wall.map_or(String::new(), |(w, c)| format!(
             ",\"wall_ns\":{w},\"sampled_cycles\":{c}"
-        ))
+        )),
+        extra
     ));
     observe(Event::Result(&id, ns(median)));
 }

@@ -2,6 +2,12 @@
 
 fn main() {
     embuild::espidf::sysenv::output();
+    // rind-bench's build.rs sets these where Graviola, aws-lc-rs and
+    // verified-garbage build. None builds for Xtensa, so their rows are left
+    // out: they are declared here, and never set.
+    println!("cargo::rustc-check-cfg=cfg(graviola)");
+    println!("cargo::rustc-check-cfg=cfg(aws_lc_rs)");
+    println!("cargo::rustc-check-cfg=cfg(verified_garbage)");
     write_pad(&std::path::PathBuf::from(
         std::env::var_os("OUT_DIR").unwrap(),
     ));

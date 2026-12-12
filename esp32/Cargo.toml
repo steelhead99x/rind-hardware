@@ -26,6 +26,8 @@ debug = true
 [dependencies]
 esp-idf-svc = { version = "0.53", default-features = false, features = ["std", "binstart", "native"] }
 criterion = { package = "rind-bench-criterion-esp", path = "../criterion-esp" }
+# The bench files' `use swole::bench`: swole's #[bench] on criterion-esp's sampler.
+swole = { package = "rind-bench-swole-esp", path = "../swole-esp" }
 rind = { path = "../rind/rind" }
 
 # rind-bench's dev-dependencies that the ported benches use, at its versions.
@@ -38,11 +40,11 @@ hmac = "0.13"
 libcrux-aes = "0.0.10"
 libcrux-chacha20poly1305 = "0.0.10"
 libcrux-ecdh = "0.0.9"
-libcrux-ecdsa = "0.0.9"
+libcrux-ecdsa = "0.0.10"
 libcrux-ed25519 = { version = "0.0.10", features = ["rand"] }
 libcrux-hkdf = "0.0.9"
 libcrux-hmac = "0.0.9"
-libcrux-ml-kem = { version = "0.0.11", default-features = false, features = ["mlkem768", "alloc"] }
+libcrux-ml-kem = { version = "0.0.11", default-features = false, features = ["mlkem512", "mlkem768", "mlkem1024", "alloc"] }
 libcrux-sha2 = "0.0.9"
 ml-kem = { version = "0.3", features = ["getrandom"] }
 p256 = { version = "0.14", features = ["ecdh", "getrandom"] }
@@ -55,8 +57,6 @@ x25519-dalek = { version = "3", features = ["getrandom"] }
 # which ring gates behind this feature: with the radio off its output is
 # pseudo-random, which the benchmarks do not depend on.
 ring = { version = "0.17", features = ["less-safe-getrandom-espidf"] }
-aws-lc-rs = { version = "1.19", features = ["non-fips"], default-features = false, optional = true }
-aws-lc-sys = { version = "0.47", default-features = false, optional = true }
 
 ssd1306 = { version = "0.10", optional = true }
 rind-bench-oled-ui = { path = "../demo/oled-ui", optional = true }
@@ -75,8 +75,7 @@ sha2 = []
 sha3 = []
 hmac = []
 hkdf = []
-mlkem768 = []
-aws-lc-rs = ["dep:aws-lc-rs", "dep:aws-lc-sys"]
+mlkem = []
 # The demo display (demo/): progress between benchmarks, then result pages.
 # Published results are measured without it.
 oled = ["dep:ssd1306", "dep:rind-bench-oled-ui"]
@@ -101,8 +100,10 @@ opt-level = 2
 opt-level = "s"
 
 # The bench files test for upstream features this crate never defines.
+# vectors.rs, shared with the boards that still name the feature mlkem768,
+# tests for that name too. build.rs declares rind-bench's library cfgs.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("__bench_openssl", "__bench_codspeed"))', 'cfg(espidf_time64)', 'cfg(getrandom_backend, values("custom"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("__bench_openssl", "__bench_codspeed", "mlkem768"))', 'cfg(espidf_time64)', 'cfg(getrandom_backend, values("custom"))'] }
 
 [[example]]
 name = "oled_showcase"

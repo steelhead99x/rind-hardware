@@ -2,75 +2,17 @@
 
 //! rind-bench's benches, compiled unchanged from `rind/rind-bench/benches`,
 //! run on one ESP32-S3 core and printed as `RB:` JSON lines.
+//!
+//! The bench files declare their rows with swole's `#[bench]`; the `swole`
+//! they import is swole-esp, which times each row with criterion-esp's
+//! sampler on CCOUNT and prints it under `admin/bench-report`'s ID.
 
-// Each bench file is its own crate upstream; here they share one binary, and
-// a few of their helpers go unused by the rows that build for Xtensa.
+// A few helpers go unused by the rows that build for Xtensa.
 #![allow(dead_code, unused_imports, unused_variables)]
 
-#[cfg(feature = "aes_gcm")]
-#[path = "../../rind/rind-bench/benches/aes_gcm.rs"]
-mod aes_gcm;
-#[cfg(feature = "chacha20poly1305")]
-#[path = "../../rind/rind-bench/benches/chacha20poly1305.rs"]
-mod chacha20poly1305;
-#[cfg(feature = "cipher")]
-#[path = "../../rind/rind-bench/benches/cipher.rs"]
-mod cipher;
-#[cfg(feature = "ed25519")]
-#[path = "../../rind/rind-bench/benches/ed25519.rs"]
-mod ed25519;
-#[cfg(feature = "hkdf")]
-#[path = "../../rind/rind-bench/benches/hkdf.rs"]
-mod hkdf;
-#[cfg(feature = "hmac")]
-#[path = "../../rind/rind-bench/benches/hmac.rs"]
-mod hmac;
-#[cfg(feature = "mlkem768")]
-#[path = "../../rind/rind-bench/benches/mlkem768.rs"]
-mod mlkem768;
-#[cfg(feature = "p256")]
-#[path = "../../rind/rind-bench/benches/p256.rs"]
-mod p256;
-#[cfg(feature = "sha2")]
-#[path = "../../rind/rind-bench/benches/sha2.rs"]
-mod sha2;
-#[cfg(feature = "sha3")]
-#[path = "../../rind/rind-bench/benches/sha3.rs"]
-mod sha3;
-#[cfg(feature = "x25519")]
-#[path = "../../rind/rind-bench/benches/x25519.rs"]
-mod x25519;
-#[cfg(feature = "xchacha20poly1305")]
-#[path = "../../rind/rind-bench/benches/xchacha20poly1305.rs"]
-mod xchacha20poly1305;
-
-/// Every ported bench file, by name, with its criterion groups.
-const BENCHES: &[(&str, fn())] = &[
-    #[cfg(feature = "aes_gcm")]
-    ("aes_gcm", aes_gcm::benches),
-    #[cfg(feature = "chacha20poly1305")]
-    ("chacha20poly1305", chacha20poly1305::benches),
-    #[cfg(feature = "xchacha20poly1305")]
-    ("xchacha20poly1305", xchacha20poly1305::benches),
-    #[cfg(feature = "cipher")]
-    ("cipher", cipher::benches),
-    #[cfg(feature = "x25519")]
-    ("x25519", x25519::benches),
-    #[cfg(feature = "p256")]
-    ("p256", p256::benches),
-    #[cfg(feature = "ed25519")]
-    ("ed25519", ed25519::benches),
-    #[cfg(feature = "sha2")]
-    ("sha2", sha2::benches),
-    #[cfg(feature = "sha3")]
-    ("sha3", sha3::benches),
-    #[cfg(feature = "hmac")]
-    ("hmac", hmac::benches),
-    #[cfg(feature = "hkdf")]
-    ("hkdf", hkdf::benches),
-    #[cfg(feature = "mlkem768")]
-    ("mlkem768", mlkem768::benches),
-];
+// The bench files this image runs, each registering its `#[bench]` rows
+// with the `swole` shim (swole-esp) before `main`: see benches/mod.rs.
+mod benches;
 
 mod hw;
 mod pad;
@@ -165,6 +107,26 @@ fn main() {
     thread.join().unwrap();
 }
 
+/// Checks, before any timing, that every bench file in this image registered
+/// rows. swole-esp links each `#[bench]` in from a constructor in
+/// `.init_array`, which ESP-IDF's startup runs; if it ever did not, every file
+/// would register none and the image would print no results, so it stops here.
+fn registered_rows() {
+    let all = swole::benches();
+    for name in benches::FILES {
+        let rows = all.iter().filter(|c| c.file == *name).count();
+        criterion::emit(&format!(
+            "{{\"type\":\"registered\",\"file\":\"{name}\",\"rows\":{rows}}}"
+        ));
+        if rows == 0 {
+            criterion::emit(&format!(
+                "{{\"type\":\"error\",\"message\":\"{name}: no #[bench] rows registered (were .init_array constructors run?)\"}}"
+            ));
+            panic!("{name}: no #[bench] rows registered; .init_array constructors did not run");
+        }
+    }
+}
+
 fn run() {
     criterion::set_clock(ccount);
     criterion::set_wall_clock(wall_ns);
@@ -201,6 +163,8 @@ fn run() {
         pad::BYTES,
     ));
 
+    registered_rows();
+
     #[cfg(feature = "oled")]
     oled::init();
 
@@ -210,11 +174,13 @@ fn run() {
     rng::run();
     harness_checks();
 
-    for (name, benches) in BENCHES {
+    for name in benches::FILES {
         criterion::emit(&format!("{{\"type\":\"bench\",\"file\":\"{name}\"}}"));
         #[cfg(feature = "oled")]
-        oled::begin(name, *benches);
-        benches();
+        oled::begin(name, || {
+            swole::run_all();
+        });
+        swole::run_file(name);
     }
     // The hardware baseline races only AES-GCM and SHA-256.
     #[cfg(any(feature = "aes_gcm", feature = "sha2"))]

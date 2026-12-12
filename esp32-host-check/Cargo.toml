@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
+[package]
+name = "rind-bench-esp32-host-check"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR ISC OR MIT-0"
+publish = false
+description = "The ESP32-S3 image's bench files and swole shim, built and run on the host, with the libraries Xtensa lacks (aws-lc-rs, verified-garbage, Graviola, OpenSSL) left out as on Xtensa"
+
+[[bin]]
+name = "rind-bench-esp32-host-check"
+path = "src/main.rs"
+
+[dependencies]
+swole = { package = "rind-bench-swole-esp", path = "../swole-esp" }
+rind = { path = "../rind/rind" }
+
+# The firmware's bench dependencies (esp32/Cargo.toml), at rind-bench's versions.
+aes-gcm = "0.11"
+chacha20poly1305 = "0.11"
+ed25519-dalek = { version = "3", features = ["alloc", "pkcs8", "rand_core"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+hkdf = "0.13"
+hmac = "0.13"
+libcrux-aes = "0.0.10"
+libcrux-chacha20poly1305 = "0.0.10"
+libcrux-ecdh = "0.0.9"
+libcrux-ecdsa = "0.0.10"
+libcrux-ed25519 = { version = "0.0.10", features = ["rand"] }
+libcrux-hkdf = "0.0.9"
+libcrux-hmac = "0.0.9"
+libcrux-ml-kem = { version = "0.0.11", default-features = false, features = ["mlkem512", "mlkem768", "mlkem1024", "alloc"] }
+libcrux-sha2 = "0.0.9"
+libcrux-sha3 = "0.0.11"
+ml-kem = { version = "0.3", features = ["getrandom"] }
+p256 = { version = "0.14", features = ["ecdh", "getrandom"] }
+ring = "0.17"
+sha1 = "0.11"
+sha2 = "0.11"
+sha3 = "0.12"
+x25519-dalek = { version = "3", features = ["getrandom"] }
+
+[features]
+aes_gcm = []
+chacha20poly1305 = []
+xchacha20poly1305 = []
+cipher = []
+x25519 = []
+p256 = []
+ed25519 = []
+sha2 = []
+sha3 = []
+hmac = []
+hkdf = []
+mlkem = []
+all = ["aes_gcm", "chacha20poly1305", "xchacha20poly1305", "cipher", "x25519", "p256", "ed25519", "sha2", "sha3", "hmac", "hkdf", "mlkem"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("__bench_openssl", "__bench_codspeed"))', 'cfg(graviola)', 'cfg(aws_lc_rs)', 'cfg(verified_garbage)'] }
+
+[workspace]
